@@ -10,7 +10,7 @@ import asyncio
 from pathlib import Path
 
 
-def _extract_sync(file_path: Path) -> tuple[str, list[dict]]:
+def _extract_sync(file_path: Path, max_page_count: int | None = None) -> tuple[str, list[dict]]:
     """Synchronous PDF extraction using PyMuPDF.
 
     Classifies elements by font size: >= 16pt = heading, else paragraph.
@@ -27,7 +27,11 @@ def _extract_sync(file_path: Path) -> tuple[str, list[dict]]:
     page_texts: list[str] = []
 
     try:
-        for page_num in range(len(doc)):
+        page_count = len(doc)
+        if max_page_count is not None and page_count > max_page_count:
+            raise ValueError(f"PDF has {page_count} pages, exceeding the maximum of {max_page_count}")
+
+        for page_num in range(page_count):
             page = doc[page_num]
             page_text = page.get_text()
             page_texts.append(page_text)
@@ -64,7 +68,7 @@ def _extract_sync(file_path: Path) -> tuple[str, list[dict]]:
     return full_text, elements
 
 
-async def extract_pdf(file_path: Path) -> tuple[str, list[dict]]:
+async def extract_pdf(file_path: Path, *, max_page_count: int | None = None) -> tuple[str, list[dict]]:
     """Extract text and structural elements from a PDF file.
 
     Runs synchronous PyMuPDF operations in a thread executor to avoid
@@ -72,10 +76,14 @@ async def extract_pdf(file_path: Path) -> tuple[str, list[dict]]:
 
     Args:
         file_path: Path to the PDF file.
+        max_page_count: Maximum number of pages to accept, if provided.
 
     Returns:
         Tuple of (full_text, elements) where elements are dicts with
         text, element_type, page, bbox, and font_size keys.
+
+    Raises:
+        ValueError: If the PDF exceeds the page limit.
     """
     loop = asyncio.get_event_loop()
-    return await loop.run_in_executor(None, _extract_sync, file_path)
+    return await loop.run_in_executor(None, _extract_sync, file_path, max_page_count)
