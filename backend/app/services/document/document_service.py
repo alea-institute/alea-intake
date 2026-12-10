@@ -13,12 +13,12 @@ from pathlib import Path
 from typing import Any
 
 from app.config import get_settings
-from app.services.document.extractors import extract_docx, extract_image_ocr, extract_pdf
+from app.services.document.extractors import extract_docx, extract_image_ocr
+from app.services.document.extractors.pdf_extractor import extract_pdf_with_page_ranges
 from app.services.intake.message_pipeline import NormalizedContent, SourceSpan, TextElement
 
-# Map MIME types to their async extractor functions
+# Map non-PDF MIME types to their async extractor functions
 _MIME_EXTRACTOR_MAP: dict[str, Callable[..., Coroutine[Any, Any, tuple[str, list[dict]]]]] = {
-    "application/pdf": extract_pdf,
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": extract_docx,
     "image/png": extract_image_ocr,
     "image/jpeg": extract_image_ocr,
@@ -129,17 +129,27 @@ class DocumentService:
         Raises:
             ValueError: If the MIME type is unsupported or a PDF exceeds the page limit.
         """
-        extractor = _MIME_EXTRACTOR_MAP.get(mime_type)
-        if extractor is None:
-            supported = list(_MIME_EXTRACTOR_MAP.keys())
-            raise ValueError(
-                f"Unsupported MIME type: {mime_type}. Supported types: {supported}"
-            )
-
         if mime_type == "application/pdf":
-            text, elements = await extractor(file_path, max_page_count=self.max_page_count)
+            text, elements, page_ranges = await extract_pdf_with_page_ranges(
+                file_path, max_page_count=self.max_page_count
+            )
+            spans = [
+                SourceSpan(
+                    start_char=start,
+                    end_char=end,
+                    source_message_id=message_id,
+                    source_page=page,
+                )
+                for page, start, end in page_ranges
+            ]
         else:
+            extractor = _MIME_EXTRACTOR_MAP.get(mime_type)
+            if extractor is None:
+                raise ValueError(
+                    f"Unsupported MIME type: {mime_type}. Supported types: {self.get_supported_mime_types()}"
+                )
             text, elements = await extractor(file_path)
+            spans = _build_page_spans(text, elements, message_id)
 
         # Convert to TextElement objects
         text_elements = [
@@ -152,9 +162,6 @@ class DocumentService:
             for elem in elements
         ]
 
-        # Create per-page source spans
-        spans = _build_page_spans(text, elements, message_id)
-
         return NormalizedContent(
             text=text,
             elements=text_elements,
@@ -166,7 +173,7 @@ class DocumentService:
 
     def get_supported_mime_types(self) -> list[str]:
         """Return list of supported MIME types."""
-        return list(_MIME_EXTRACTOR_MAP.keys())
+        return list(_MIME_EXTRACTION_METHOD)
 
     def get_extraction_method(self, mime_type: str) -> str:
         """Return the extraction method name for a MIME type."""
