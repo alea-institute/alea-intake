@@ -9,6 +9,7 @@ Covers:
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -112,3 +113,42 @@ class TestInsightsService:
         # Primary should come first despite lower base score
         assert combined[0].is_insight is False
         assert combined[1].is_insight is True
+
+    def test_repeated_rankings_preserve_scores_and_inputs(self, service):
+        from app.services.knowledge_base.retriever import KBSearchResult
+
+        results = [
+            KBSearchResult(
+                chunk_content=f"Content {document_id}",
+                document_title=f"Document {document_id}",
+                document_id=document_id,
+                score=score,
+                folio_iris=["https://folio.openlegalstandard.org/lease"],
+                is_insight=is_insight,
+            )
+            for document_id, score, is_insight in [
+                (1, 0.4, True),
+                (2, 0.2, False),
+                (6, 0.8, True),
+                (5, 0.6, False),
+                (3, 0.8, True),
+                (4, 0.6, False),
+            ]
+        ]
+        original_results = deepcopy(results)
+
+        first_ranking = service.rank_results(results)
+        first_snapshot = deepcopy(first_ranking)
+        second_ranking = service.rank_results(results)
+
+        assert [(result.document_id, result.score) for result in first_snapshot] == [
+            (5, 0.6),
+            (4, 0.6),
+            (2, 0.2),
+            (6, 0.4),
+            (3, 0.4),
+            (1, 0.2),
+        ]
+        assert second_ranking == first_snapshot
+        assert first_ranking == first_snapshot
+        assert results == original_results
