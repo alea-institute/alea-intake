@@ -28,6 +28,7 @@ Citations (verify before relying):
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -49,8 +50,8 @@ def _add_years(d: date, years: int) -> date:
 
 
 def _is_mn(event: DeadlineEvent, jurisdiction: str | None) -> bool:
-    hint = f"{event.jurisdiction_hint or ''} {jurisdiction or ''}".upper()
-    return "MN" in hint or "MINNESOTA" in hint
+    effective_jurisdiction = event.jurisdiction_hint or jurisdiction or ""
+    return bool(re.search(r"\b(?:MN|Minnesota)\b", effective_jurisdiction, re.IGNORECASE))
 
 
 def _text(event: DeadlineEvent) -> str:

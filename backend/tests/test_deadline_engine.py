@@ -6,6 +6,8 @@ persona cases plus passthrough (detected-but-not-computed) behavior.
 
 from datetime import date
 
+import pytest
+
 from app.services.deadline.engine import GENERIC_HEDGE, compute_deadlines
 from app.services.deadline.schemas import DeadlineEvent
 
@@ -36,6 +38,43 @@ def test_mn_family_response_served_plus_30():
     assert d.citation is not None and "518.12" in d.citation
     assert d.urgency == "high"
     assert GENERIC_HEDGE in d.hedge
+
+
+@pytest.mark.parametrize(
+    ("hint", "matter_jurisdiction", "matches"),
+    [
+        ("Wisconsin", "Minnesota", False),
+        ("Minnesota", "Wisconsin", True),
+        (None, "MN", True),
+        ("", "MN", True),
+        (None, None, False),
+        ("Ramsey County (minnesota)", None, True),
+        (None, "Ramsey County, mn", True),
+        ("Autumn County, Wisconsin", None, False),
+        (None, "Minnesotan Cultural District", False),
+    ],
+)
+def test_mn_family_response_uses_effective_jurisdiction(hint, matter_jurisdiction, matches):
+    ev = DeadlineEvent(
+        event_type="custody_response",
+        raw_text="I was served with custody papers on June 15, 2026.",
+        trigger="served",
+        date=date(2026, 6, 15),
+        jurisdiction_hint=hint,
+    )
+    deadline = _one([ev], jurisdiction=matter_jurisdiction)
+
+    assert deadline.computed is matches
+    if matches:
+        assert deadline.rule_id == "mn_family_response_30d"
+        assert deadline.computed_date == date(2026, 7, 15)
+    else:
+        assert deadline.event_text == ev.raw_text
+        assert deadline.trigger_date == ev.date
+        assert deadline.computed_date is None
+        assert deadline.rule_id is None
+        assert deadline.citation is None
+        assert deadline.hedge == GENERIC_HEDGE
 
 
 def test_generic_notice_plus_14():
