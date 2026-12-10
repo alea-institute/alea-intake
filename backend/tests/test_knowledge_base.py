@@ -59,6 +59,50 @@ class TestSemanticChunker:
             # At least some overlap tokens should appear
             assert len(set(overlap_tokens) & set(c1_start)) > 0
 
+    @pytest.mark.parametrize("overlap", [0, 2])
+    @pytest.mark.parametrize(
+        ("text", "max_tokens", "expected_base_sizes"),
+        [
+            pytest.param(
+                "The plaintiff filed a complaint after the contractor failed to complete the repairs. "
+                "A hearing followed.",
+                5,
+                [5, 5, 3, 3],
+                id="oversized-sentence-before-short-sentence",
+            ),
+            pytest.param(
+                "the first file contains a note about the next hearing date",
+                4,
+                [4, 4, 3],
+                id="unpunctuated-text",
+            ),
+        ],
+    )
+    def test_chunk_slices_oversized_sentences_at_requested_budget(
+        self, chunker, text, max_tokens, expected_base_sizes, overlap
+    ):
+        chunks = chunker.chunk(text, max_tokens=max_tokens, overlap=overlap)
+
+        previous_tokens = []
+        recovered_tokens = []
+        base_sizes = []
+        for chunk in chunks:
+            tokens = chunk.content.split()
+            assert chunk.token_count == len(tokens) <= max_tokens + overlap
+            repeated_tokens = previous_tokens[-overlap:] if overlap else []
+            assert tokens[:len(repeated_tokens)] == repeated_tokens
+            previous_tokens = tokens[len(repeated_tokens):]
+            base_sizes.append(len(previous_tokens))
+            recovered_tokens.extend(previous_tokens)
+
+        assert recovered_tokens == text.split()
+        assert base_sizes == expected_base_sizes
+
+    @pytest.mark.parametrize("max_tokens", [0, -1])
+    def test_chunk_rejects_nonpositive_budget(self, chunker, max_tokens):
+        with pytest.raises(ValueError, match="max_tokens must be positive"):
+            chunker.chunk("Some text.", max_tokens=max_tokens)
+
     def test_chunk_preserves_headings(self, chunker):
         """Test 3: Chunks preserve headings -- heading stays with its content."""
         text = "## Section Title\nContent under section title with more text.\n\n## Another Section\nMore content here."

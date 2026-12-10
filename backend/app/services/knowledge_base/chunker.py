@@ -8,6 +8,7 @@ previous chunk by a configurable number of tokens.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 
@@ -83,7 +84,7 @@ class SemanticChunker:
 
         Args:
             text: The input text to chunk.
-            max_tokens: Maximum tokens per chunk (~500).
+            max_tokens: Positive token budget per chunk before overlap (~500).
             overlap: Number of tokens to overlap between consecutive chunks (~50).
 
         Returns:
@@ -91,6 +92,8 @@ class SemanticChunker:
         """
         if not text or not text.strip():
             return []
+        if max_tokens < 1:
+            raise ValueError("max_tokens must be positive")
 
         # Split into sections by headings and paragraphs
         sections = self._split_into_sections(text)
@@ -213,7 +216,7 @@ class SemanticChunker:
                     current_heading = None
 
                 # Split large section by sentences
-                sentences = self._split_by_sentences(sec["content"])
+                sentences = self._split_by_sentences(sec["content"], max_tokens)
                 sent_chunk: list[str] = []
                 sent_tokens: int = 0
                 sent_offset: int = sec["offset"]
@@ -270,22 +273,20 @@ class SemanticChunker:
 
         return chunks
 
-    def _split_by_sentences(self, text: str) -> list[str]:
-        """Split text into sentences, falling back to token-based splitting."""
+    def _split_by_sentences(self, text: str, max_tokens: int) -> Iterator[str]:
+        """Yield whole sentences or token slices that fit the budget."""
         # Simple sentence splitting: split on '. ', '! ', '? ' and newlines
-        sentences = re.split(r"(?<=[.!?])\s+|\n+", text)
-        sentences = [s.strip() for s in sentences if s.strip()]
+        for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
+            sentence = sentence.strip()
+            if not sentence:
+                continue
 
-        # Fallback: if only one "sentence" and it's very long, split by tokens
-        if len(sentences) <= 1 and _token_count(text) > 100:
-            tokens = _tokenize(text)
-            # Split into ~100-token segments for further chunking
-            segments: list[str] = []
-            for i in range(0, len(tokens), 100):
-                segments.append(" ".join(tokens[i : i + 100]))
-            return segments
-
-        return sentences
+            tokens = _tokenize(sentence)
+            if len(tokens) <= max_tokens:
+                yield sentence
+            else:
+                for start in range(0, len(tokens), max_tokens):
+                    yield " ".join(tokens[start : start + max_tokens])
 
     def _apply_overlap(
         self, chunks: list[dict], overlap: int, original_text: str
