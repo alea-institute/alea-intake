@@ -267,6 +267,39 @@ class TestKBRetriever:
         mock_embedding_service.search.assert_called_once()
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("top_k", "boost", "expected"),
+        [
+            (3, False, [("Positive match", 0.75), ("Zero match", 0.0)]),
+            (1, True, [("Positive match", 1.125)]),
+        ],
+        ids=["preserve-zero-and-drop-unmatched", "filter-before-boost-and-limit"],
+    )
+    async def test_search_matches_scores_by_chunk_id(
+        self, retriever, mock_embedding_service, mock_session, top_k, boost, expected
+    ):
+        from app.services.embedding.backends import SearchResult
+
+        lease_iri = "https://folio.openlegalstandard.org/lease"
+        mock_embedding_service.search.return_value = [
+            SearchResult(iri="chunk:2", label="Positive match", score=0.75),
+            SearchResult(iri="chunk:1", label="Zero match", score=0.0),
+        ]
+        mock_result = MagicMock()
+        mock_result.scalars.return_value.all.return_value = [
+            SimpleNamespace(id=3, content="Unmatched chunk", folio_iris_json=json.dumps([lease_iri])),
+            SimpleNamespace(id=1, content="Zero match", folio_iris_json=None),
+            SimpleNamespace(id=2, content="Positive match", folio_iris_json=json.dumps([lease_iri])),
+        ]
+        mock_session.execute.return_value = mock_result
+
+        results = await retriever.search(
+            "lease agreement", org_id=1, top_k=top_k, folio_iris=[lease_iri] if boost else None
+        )
+
+        assert [(result.chunk_content, result.score) for result in results] == expected
+
+    @pytest.mark.asyncio
     async def test_search_boosts_folio_iris(self, retriever, mock_embedding_service, mock_session):
         """Test 8: KBRetriever.search boosts chunks whose folio_iris overlap with query FOLIO IRIs per D-13."""
         from app.services.embedding.backends import SearchResult

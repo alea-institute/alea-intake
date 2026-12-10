@@ -63,7 +63,7 @@ class KBRetriever:
         """Search the knowledge base with dual-signal retrieval.
 
         (1) Embed query via EmbeddingService, search vector index (top_k*2 for oversampling).
-        (2) Fetch chunk records from DB filtered by org_id (tenant isolation).
+        (2) Fetch chunk records filtered by org_id and match them to vector hits.
         (3) If folio_iris provided, boost chunks whose folio_iris_json overlaps.
         (4) Sort by boosted score, return top_k.
 
@@ -98,15 +98,9 @@ class KBRetriever:
         folio_iris_set = set(folio_iris) if folio_iris else set()
 
         for chunk in chunks:
-            chunk_id_str = f"chunk:{chunk.id}" if hasattr(chunk, "id") else str(chunk.id)
-
-            # Get base score from embedding search
-            base_score = score_map.get(chunk_id_str, 0.0)
-            # Also try matching by ID directly
-            if base_score == 0.0:
-                for eid, escore in score_map.items():
-                    base_score = escore
-                    break
+            base_score = score_map.get(f"chunk:{chunk.id}")
+            if base_score is None:
+                continue
 
             # Parse FOLIO IRIs from chunk
             chunk_iris: list[str] = []
