@@ -91,6 +91,39 @@ class TestCitationVerifierBasic:
         assert result.status in ("verified", "unverified", "pending", "stale")
         mock_normalizer.normalize.assert_called_once()
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("invalid_fields", "failed_source"),
+        [
+            pytest.param({"metadata": "malformed"}, "google_scholar", id="metadata-string"),
+            pytest.param({"metadata": {("title",): "Invalid"}}, "google_scholar", id="metadata-key"),
+            pytest.param({"source": ["google_scholar"]}, "unknown", id="source-name"),
+            pytest.param({"verified": "false"}, "google_scholar", id="verification-flag"),
+        ],
+    )
+    async def test_verify_preserves_healthy_evidence_with_malformed_adapter(self, invalid_fields, failed_source):
+        malformed_adapter = AsyncMock()
+        malformed_adapter.verify_citation.return_value = {
+            "verified": True,
+            "source": "google_scholar",
+            "metadata": {"title": "Invalid"},
+            **invalid_fields,
+        }
+        healthy_adapter = AsyncMock()
+        healthy_adapter.verify_citation.return_value = {
+            "verified": True,
+            "source": "courtlistener",
+            "metadata": {"title": "Smith v. Jones"},
+        }
+        verifier = CitationVerifier(adapters=[healthy_adapter, malformed_adapter])
+
+        result = await verifier.verify("123 F.3d 456")
+
+        assert result.status == "verified"
+        assert result.confidence == 0.7
+        assert result.metadata == {"title": "Smith v. Jones"}
+        assert result.sources_checked == ["courtlistener", failed_source]
+
 
 # ---------------------------------------------------------------------------
 # Test 2: Cached + fresh citation returns immediately
