@@ -23,51 +23,37 @@ def _extract_sync(file_path: Path) -> tuple[str, list[dict]]:
         text, element_type, and optional heading_level keys.
     """
     from docx import Document
+    from docx.text.paragraph import Paragraph
 
     doc = Document(str(file_path))
     elements: list[dict] = []
     text_parts: list[str] = []
 
-    # Process paragraphs
-    for para in doc.paragraphs:
-        text = para.text.strip()
-        if not text:
-            continue
+    for block in doc.iter_inner_content():
+        if isinstance(block, Paragraph):
+            text = block.text.strip()
+            if not text:
+                continue
 
-        style_name = para.style.name if para.style else ""
-        if style_name.startswith("Heading"):
-            # Extract heading level from style name (e.g., "Heading 1" -> 1)
-            try:
-                level = int(style_name.split()[-1])
-            except (ValueError, IndexError):
-                level = 1
-            elements.append({
-                "text": text,
-                "element_type": "heading",
-                "heading_level": level,
-            })
+            style_name = block.style.name if block.style else ""
+            if style_name.startswith("Heading"):
+                # Extract heading level from style name (e.g., "Heading 1" -> 1)
+                try:
+                    level = int(style_name.split()[-1])
+                except (ValueError, IndexError):
+                    level = 1
+                element = {"text": text, "element_type": "heading", "heading_level": level}
+            else:
+                element = {"text": text, "element_type": "paragraph"}
         else:
-            elements.append({
-                "text": text,
-                "element_type": "paragraph",
-            })
+            rows_text = ["\t".join(cell.text.strip() for cell in row.cells) for row in block.rows]
+            text = "\n".join(rows_text)
+            if not text.strip():
+                continue
+            element = {"text": text, "element_type": "table"}
 
+        elements.append(element)
         text_parts.append(text)
-
-    # Process tables
-    for table in doc.tables:
-        rows_text: list[str] = []
-        for row in table.rows:
-            cell_texts = [cell.text.strip() for cell in row.cells]
-            rows_text.append("\t".join(cell_texts))
-
-        table_text = "\n".join(rows_text)
-        if table_text.strip():
-            elements.append({
-                "text": table_text,
-                "element_type": "table",
-            })
-            text_parts.append(table_text)
 
     full_text = "\n\n".join(text_parts)
     return full_text, elements
