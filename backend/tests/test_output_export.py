@@ -7,7 +7,6 @@ import zipfile
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
@@ -311,6 +310,49 @@ class TestDOCXAdapter:
         heading_styles = [p.style.name for p in doc.paragraphs if p.style.name.startswith("Heading")]
         assert "Heading 1" in heading_styles, "H1 from Markdown should become Heading 1"
         assert "Heading 2" in heading_styles, "H2 from Markdown should become Heading 2"
+
+    async def test_docx_exports_native_score_table_in_body_order(
+        self, adapter: DOCXAdapter, sample_context: OutputContext, sample_profile: OutputProfile
+    ) -> None:
+        from docx import Document
+        from docx.table import Table
+
+        markdown = r"""## Routing recommendation
+
+- Review jurisdiction
+
+Score details follow.
+
+| Factor | Score |
+|--------|-------|
+| Practice Area Match | 90% |
+| Venue \| Jurisdiction | 75% |
+
+Review venue | jurisdiction with counsel.
+
+1. Confirm routing
+"""
+        result = await adapter.export(markdown, sample_context, sample_profile)
+        doc = Document(BytesIO(result))
+
+        assert len(doc.tables) == 1
+        assert [[cell.text for cell in row.cells] for row in doc.tables[0].rows] == [
+            ["Factor", "Score"],
+            ["Practice Area Match", "90%"],
+            ["Venue | Jurisdiction", "75%"],
+        ]
+
+        _, _, heading, bullet, before, body_table, after, numbered = doc.iter_inner_content()
+        assert heading.text == "Routing recommendation"
+        assert heading.style.name == "Heading 2"
+        assert bullet.text == "Review jurisdiction"
+        assert bullet.style.name == "List Bullet"
+        assert before.text == "Score details follow."
+        assert isinstance(body_table, Table)
+        assert after.text == "Review venue | jurisdiction with counsel."
+        assert after.style.name == "Normal"
+        assert numbered.text == "Confirm routing"
+        assert numbered.style.name == "List Number"
 
     async def test_docx_empty_markdown_produces_valid_docx(
         self, adapter: DOCXAdapter, sample_context: OutputContext, sample_profile: OutputProfile

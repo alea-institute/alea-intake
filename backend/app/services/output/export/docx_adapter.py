@@ -14,6 +14,8 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
+from markdown_it import MarkdownIt
+from markdown_it.tree import SyntaxTreeNode
 
 from app.services.output.export.base import ExportAdapter
 from app.services.output.schemas import OutputContext, OutputProfile
@@ -21,6 +23,9 @@ from app.services.output.schemas import OutputContext, OutputProfile
 
 class DOCXAdapter(ExportAdapter):
     """Export adapter producing DOCX via python-docx with legal formatting."""
+
+    def __init__(self) -> None:
+        self._md = MarkdownIt("commonmark").enable("table")
 
     async def export(
         self,
@@ -139,14 +144,28 @@ class DOCXAdapter(ExportAdapter):
         doc.add_page_break()
 
     def _parse_markdown_to_docx(self, doc: Document, markdown: str) -> None:
-        """Parse Markdown content line by line and convert to DOCX elements.
+        """Render parsed tables and convert the remaining lines to DOCX paragraphs.
 
         Supports: headings (#), bullet lists (-), numbered lists (1.),
-        bold (**), italic (*), horizontal rules (---), and plain paragraphs.
+        bold (**), italic (*), horizontal rules (---), tables, and plain paragraphs.
         """
-        lines = markdown.split("\n")
+        blocks = SyntaxTreeNode(self._md.parse(markdown)).children
+        tables = {}
+        for block in blocks:
+            if block.type == "table" and block.map is not None:
+                start, end = block.map
+                tables[start] = (end, block)
+
+        # Split on the same line endings used for Markdown-it's source maps.
+        lines = re.split(r"\r\n?|\n", markdown)
         i = 0
         while i < len(lines):
+            if i in tables:
+                end, table_block = tables[i]
+                self._add_table(doc, table_block)
+                i = end
+                continue
+
             line = lines[i]
             stripped = line.strip()
 
@@ -191,6 +210,14 @@ class DOCXAdapter(ExportAdapter):
             para = doc.add_paragraph()
             self._add_formatted_text(para, stripped)
             i += 1
+
+    def _add_table(self, doc: Document, table_block: SyntaxTreeNode) -> None:
+        """Write the parsed header and body rows as editable Word cells."""
+        rows = [row for section in table_block.children for row in section.children]
+        table = doc.add_table(rows=len(rows), cols=len(rows[0].children), style="Table Grid")
+        for docx_row, markdown_row in zip(table.rows, rows):
+            for cell, markdown_cell in zip(docx_row.cells, markdown_row.children):
+                self._add_formatted_text(cell.paragraphs[0], markdown_cell.children[0].content)
 
     @staticmethod
     def _add_formatted_text(paragraph, text: str) -> None:
