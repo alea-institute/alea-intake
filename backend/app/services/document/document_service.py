@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Coroutine
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
 
 from app.config import get_settings
@@ -68,7 +69,7 @@ class DocumentService:
         org_slug: str,
         intake_id: int,
     ) -> Path:
-        """Save an uploaded file to disk.
+        """Save an uploaded file to a unique path on disk.
 
         Validates file size against max_file_size_mb. Creates directory
         structure {upload_dir}/{org_slug}/{intake_id}/.
@@ -93,16 +94,22 @@ class DocumentService:
                 f"{self.max_file_size_mb} MB ({max_bytes} bytes)"
             )
 
-        # Create directory structure
         dest_dir = self.upload_dir / org_slug / str(intake_id)
-        dest_dir.mkdir(parents=True, exist_ok=True)
 
-        # Save file
-        file_path = dest_dir / filename
-        loop = asyncio.get_event_loop()
-        await loop.run_in_executor(None, file_path.write_bytes, file_bytes)
+        def write_upload() -> Path:
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            upload = NamedTemporaryFile(dir=dest_dir, prefix="upload-", delete=False)
+            file_path = dest_dir / Path(upload.name).name
+            try:
+                with upload:
+                    upload.write(file_bytes)
+            except OSError:
+                file_path.unlink(missing_ok=True)
+                raise
+            return file_path
 
-        return file_path
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, write_upload)
 
     async def process_document(
         self,
