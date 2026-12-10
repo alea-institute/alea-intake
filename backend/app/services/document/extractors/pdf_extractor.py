@@ -10,21 +10,25 @@ import asyncio
 from pathlib import Path
 
 
-def _extract_sync(file_path: Path, max_page_count: int | None = None) -> tuple[str, list[dict]]:
+def _extract_sync(
+    file_path: Path, max_page_count: int | None = None
+) -> tuple[str, list[dict], list[tuple[int, int, int]]]:
     """Synchronous PDF extraction using PyMuPDF.
 
     Classifies elements by font size: >= 16pt = heading, else paragraph.
     Preserves page boundaries and bounding box information.
 
     Returns:
-        Tuple of (full_text, elements) where elements are dicts with
-        text, element_type, page, bbox, and font_size keys.
+        Full text, structural elements, and (page, start, end) evidence ranges.
     """
     import pymupdf
 
     doc = pymupdf.open(str(file_path))
     elements: list[dict] = []
     page_texts: list[str] = []
+    page_ranges: list[tuple[int, int, int]] = []
+    page_separator = "\n\n"
+    page_start = 0
 
     try:
         page_count = len(doc)
@@ -35,6 +39,11 @@ def _extract_sync(file_path: Path, max_page_count: int | None = None) -> tuple[s
             page = doc[page_num]
             page_text = page.get_text()
             page_texts.append(page_text)
+            page_end = page_start + len(page_text.rstrip())
+            if page_end > page_start:
+                page_ranges.append((page_num + 1, page_start, page_end))
+            # Keep page whitespace and separators in subsequent offsets.
+            page_start += len(page_text) + len(page_separator)
 
             # Get structured blocks for element classification
             blocks = page.get_text("dict")["blocks"]
@@ -64,8 +73,15 @@ def _extract_sync(file_path: Path, max_page_count: int | None = None) -> tuple[s
     finally:
         doc.close()
 
-    full_text = "\n\n".join(page_texts)
-    return full_text, elements
+    return page_separator.join(page_texts), elements, page_ranges
+
+
+async def extract_pdf_with_page_ranges(
+    file_path: Path, *, max_page_count: int | None = None
+) -> tuple[str, list[dict], list[tuple[int, int, int]]]:
+    """Extract PDF text, elements, and one-based page ranges off the event loop."""
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, _extract_sync, file_path, max_page_count)
 
 
 async def extract_pdf(file_path: Path, *, max_page_count: int | None = None) -> tuple[str, list[dict]]:
@@ -85,5 +101,5 @@ async def extract_pdf(file_path: Path, *, max_page_count: int | None = None) -> 
     Raises:
         ValueError: If the PDF exceeds the page limit.
     """
-    loop = asyncio.get_event_loop()
-    return await loop.run_in_executor(None, _extract_sync, file_path, max_page_count)
+    text, elements, _ = await extract_pdf_with_page_ranges(file_path, max_page_count=max_page_count)
+    return text, elements
