@@ -127,7 +127,7 @@ class DocumentService:
             NormalizedContent with source_type="document" and per-page source spans.
 
         Raises:
-            ValueError: If MIME type is not supported.
+            ValueError: If the MIME type is unsupported or a PDF exceeds the page limit.
         """
         extractor = _MIME_EXTRACTOR_MAP.get(mime_type)
         if extractor is None:
@@ -136,8 +136,10 @@ class DocumentService:
                 f"Unsupported MIME type: {mime_type}. Supported types: {supported}"
             )
 
-        # Call the extractor
-        text, elements = await extractor(file_path)
+        if mime_type == "application/pdf":
+            text, elements = await extractor(file_path, max_page_count=self.max_page_count)
+        else:
+            text, elements = await extractor(file_path)
 
         # Convert to TextElement objects
         text_elements = [
