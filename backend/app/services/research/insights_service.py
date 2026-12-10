@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from app.services.knowledge_base.retriever import KBSearchResult
@@ -143,7 +144,7 @@ class InsightsService:
             results: Mixed list of primary and insight results.
 
         Returns:
-            Sorted list with primary results first, then insights.
+            Sorted list with primary results first, then insights with demoted scores.
         """
         primary = [r for r in results if not r.is_insight]
         insights = [r for r in results if r.is_insight]
@@ -152,11 +153,11 @@ class InsightsService:
         primary.sort(key=lambda r: r.score, reverse=True)
         insights.sort(key=lambda r: r.score, reverse=True)
 
-        # Demote insight scores
-        for insight in insights:
-            insight.score *= INSIGHT_DEMOTION_FACTOR
-
-        return primary + insights
+        primary.extend(
+            replace(insight, score=insight.score * INSIGHT_DEMOTION_FACTOR)
+            for insight in insights
+        )
+        return primary
 
     @staticmethod
     def _parse_iris(iris_json: str | None) -> list[str]:
