@@ -220,6 +220,52 @@ class TestDeduplicateResults:
         deduped = normalizer.deduplicate_results(results)
         assert len(deduped) == 1
 
+    def test_preserves_first_occurrence_order_with_unparseable_citations(
+        self, normalizer: CitationNormalizer
+    ):
+        from dataclasses import replace
+
+        from app.services.research.base import ResearchResult
+
+        first_unparseable = ResearchResult(
+            citation="not a real citation",
+            title="First unparseable result",
+            authority_type="statute",
+        )
+        second_unparseable = replace(first_unparseable, title="Second unparseable result")
+        first_recognized = ResearchResult(
+            citation="123 F.3d 456",
+            title="First authority",
+            authority_type="case_law",
+            relevance_score=0.5,
+        )
+        higher_scoring = replace(
+            first_recognized, citation="123 F. 3d 456", relevance_score=0.9
+        )
+        second_recognized = ResearchResult(
+            citation="347 U.S. 483",
+            title="Second authority",
+            authority_type="case_law",
+            relevance_score=0.8,
+        )
+        tied = replace(second_recognized, title="Later result with the same score")
+
+        results = [
+            first_unparseable,
+            first_recognized,
+            second_unparseable,
+            second_recognized,
+            higher_scoring,
+            tied,
+        ]
+
+        assert normalizer.deduplicate_results(results) == [
+            first_unparseable,
+            higher_scoring,
+            second_unparseable,
+            second_recognized,
+        ]
+
 
 class TestNormalizedCitationModel:
     """Test NormalizedCitation Pydantic model fields."""
