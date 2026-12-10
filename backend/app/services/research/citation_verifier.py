@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -183,7 +184,20 @@ class CitationVerifier:
         async def _query_adapter(adapter: Any) -> dict[str, Any]:
             try:
                 result = await adapter.verify_citation(citation_str)
-                return result if isinstance(result, dict) else {"verified": False, "source": "unknown", "metadata": {}}
+                if not isinstance(result, dict):
+                    result = {}
+
+                source = result.get("source", "unknown")
+                if not isinstance(source, str):
+                    return {"verified": False, "source": "unknown", "metadata": {}}
+
+                metadata = result.get("metadata", {})
+                if result.get("verified") is True and isinstance(metadata, Mapping):
+                    metadata = dict(metadata)
+                    if all(isinstance(key, str) for key in metadata):
+                        return {"verified": True, "source": source, "metadata": metadata}
+
+                return {"verified": False, "source": source, "metadata": {}}
             except Exception as e:
                 logger.warning("Adapter verification failed: %s", e)
                 return {"verified": False, "source": "unknown", "metadata": {}, "error": str(e)}
