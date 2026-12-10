@@ -247,7 +247,7 @@ class CitationNormalizer:
 
         Groups results by their normalized citation key (volume, reporter, page).
         For each group, keeps the result with the highest relevance_score.
-        Results with unparseable citations are kept as-is (no dedup).
+        Keeps the earlier result on a tie and retains every unparseable citation.
 
         Args:
             results: List of ResearchResult objects to deduplicate.
@@ -255,29 +255,25 @@ class CitationNormalizer:
         Returns:
             Deduplicated list, preserving order of first occurrence.
         """
-        if not results:
-            return []
-
-        seen: dict[str, ResearchResult] = {}
-        unparseable: list[ResearchResult] = []
+        citation_positions: dict[str, int] = {}
+        deduplicated: list[ResearchResult] = []
 
         for result in results:
             norm = self.normalize(result.citation)
             if norm is None:
-                # Cannot normalize -- keep the result as-is
-                unparseable.append(result)
+                deduplicated.append(result)
                 continue
 
             key = norm.normalized
-            if key in seen:
-                # Keep the one with higher relevance_score
-                existing = seen[key]
-                existing_score = existing.relevance_score or 0.0
-                new_score = result.relevance_score or 0.0
-                if new_score > existing_score:
-                    seen[key] = result
-            else:
-                seen[key] = result
+            position = citation_positions.get(key)
+            if position is None:
+                citation_positions[key] = len(deduplicated)
+                deduplicated.append(result)
+                continue
 
-        # Preserve insertion order + append unparseable at end
-        return list(seen.values()) + unparseable
+            existing_score = deduplicated[position].relevance_score or 0.0
+            new_score = result.relevance_score or 0.0
+            if new_score > existing_score:
+                deduplicated[position] = result
+
+        return deduplicated
